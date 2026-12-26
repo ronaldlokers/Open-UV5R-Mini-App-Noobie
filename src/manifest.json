@@ -1,0 +1,5 @@
+{
+  "name": "NOOBIE",
+  "version": "1.0",
+  "sources": ["noobie.c", "lock.c", "lock.h", "text.c", "text.h", "meter.c", "meter.h", "font.c", "font.h"]
+}
