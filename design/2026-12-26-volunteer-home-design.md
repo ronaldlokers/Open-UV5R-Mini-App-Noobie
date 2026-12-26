@@ -1,5 +1,7 @@
 # Noobie, a volunteer home app for the UV-5R Mini: design
 
+> Changed 2026-12-26: no signal bars or loudness graph. Receiving and sending show as the screen colour and a label. Mockups and plan still show the meters.
+
 The app is called `NOOBIE` on the radio. Approved on 2026-12-26.
 
 A home app for [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini) on a radio used for volunteering. Whoever holds it should read the channel and see whether they are sending or receiving at a glance, and should not be able to change anything by accident.

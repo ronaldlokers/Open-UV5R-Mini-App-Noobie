@@ -7,7 +7,7 @@ Needs system 1.0.26 or newer. The design and mockups are in [`design/`](design/)
 ## Install
 
 1. Connect the radio with the programming cable and open [Sources](https://megathelegend.github.io/Open-UV5R-Mini/remote.html#radio/sources) on the web page.
-2. Paste `https://github.com/ronaldlokers/Open-UV5R-Mini-App-Noobie`, add it, and install `NOOBIE`. `PROBE` in the same list is the level test below.
+2. Paste `https://github.com/ronaldlokers/Open-UV5R-Mini-App-Noobie`, add it, and install `NOOBIE`.
 3. On the radio, set `NOOBIE` as the home app.
 
 The first start asks for a 4-digit PIN, typed twice.
@@ -27,12 +27,7 @@ The volume knob and power always work. After one minute without a key the radio 
 - The lock guards against fingers. **EXIT held at power-on starts the normal screen**, and the radio can still be programmed over the cable.
 - While PTT is held, the firmware still sends keypad tones (digits, `*`, `#`) and 1750 Hz; an app cannot stop that.
 - One channel: both PTT buttons use it.
-- No loudness graph while receiving until `RX_LEVEL_REG` in `src/noobie.c` is set; see below.
 - Forgot the PIN: hold EXIT while switching on. The radio starts in safe mode, which neither sends nor receives. Set the home app back to normal, delete `NOOBIE` (the radio deletes its data with it), switch off and on, and install it again.
-
-## Tuning the loudness graph
-
-`probe/probe.c` is a small app that shows the level registers of the radio chip. Install it, listen to a silent channel, then to someone speaking, then speak while sending, and note which register follows the voice and over what range. Set `RX_LEVEL_REG`, `LEVEL_FLOOR` and `LEVEL_CEIL` in `src/noobie.c` accordingly.
 
 ## Building
 

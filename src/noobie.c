@@ -1,7 +1,7 @@
 /* NOOBIE: a home screen for a radio handed to volunteers. One channel, large; yellow idle, green receiving, red
  * sending; a PIN that leaves only PTT. Design and mockups: design/.
  *
- * The lock, name layout, meters and letters are in lock.c, text.c, meter.c and font.c (tested on a computer). This
+ * The lock, name layout and letters are in lock.c, text.c and font.c (tested on a computer). This
  * file is the radio: keys, channel, storage and drawing.
  *
  * Based on LOCKEE from UV-5R-Mini-Apps by @michalsiman, https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps
@@ -16,31 +16,20 @@
 #include "module/feature.h"
 #include "radio/radio.h"
 #include "driver/st7735s.h"
-#include "driver/bk4819.h"
 #include "ui/screen_apps.h"
 #include "lock.h"
 #include "text.h"
-#include "meter.h"
 #include "font.h"
 
 #define APP_HOME    1
-#define APP_VERSION "1.0"
+#define APP_VERSION "1.1"
 #define APP_AUTHOR  "ronaldlokers"
 #define APP_SYSTEM  "1.0.26"
 #define APP_WARN    "Guards against fingers only: EXIT held at power-on starts the normal screen. Keep the PIN."
 
-/* ponytail: level range guessed until probe/ has run on a radio; tune these three */
-#define RX_LEVEL_REG 0        /* BK4819 register with the received loudness; 0: none, the signal bars fill the strip */
-#define TX_LEVEL_REG 0x64
-#define LEVEL_FLOOR  0
-#define LEVEL_CEIL   4000
-
 #define KEY_REC  0x4E4F4F31u  /* "NOO1" */
 #define CHANNELS 999
 #define LOW_BATT 15           /* percent: the idle strip says so */
-#define COLS     30           /* graph columns while sending */
-#define RX_COLS  16           /* and while receiving, beside the bars */
-#define GRAPH_H  18
 #define BLACK    RGB565(0x00, 0x00, 0x00)
 #define WHITE    RGB565(0xFF, 0xFF, 0xFF)
 
@@ -50,20 +39,17 @@ static const StorageFeature_t *s_store;
 static const InputFeature_t   *s_input;
 static const MenuFeature_t    *s_menu;
 static Lock_t   s_lock;
-static Hist_t   s_hist;
 static bool     s_dirty;                  /* to be saved */
 static bool     s_checked;                /* the channel has been tuned since opening */
 static bool     s_owed;                   /* a wrong PIN not on disk yet: no next try until it is */
 static bool     s_leaving;                /* to the radio's menu, once everything is saved */
 static bool     s_none;                   /* every memory is empty */
-static uint32_t s_wait_save, s_hold_ms, s_save_ms, s_level_ms, s_rssi_ms, s_tx_from;
-static int      s_bars;
+static uint32_t s_wait_save, s_hold_ms, s_save_ms, s_tx_from;
 static int      s_view = -1;              /* as drawn */
 static uint32_t s_top, s_body, s_strip, s_side;   /* what each part shows, as drawn */
-static uint8_t  s_col[COLS];              /* graph heights, as drawn */
 static char     s_name[2][NAME_MAX + 1];
 static int      s_lines, s_line, s_letter;        /* the name, drawn one letter a tick */
-static uint16_t s_paper, s_ink, s_strip_bg, s_strip_ink, s_dim;
+static uint16_t s_paper, s_ink;
 
 /* ---- drawing */
 static void box(int x, int y, int w, int h, uint16_t c)
@@ -150,23 +136,15 @@ static void colours(int view)
 	s_ink = night ? amber : BLACK;
 	if (view == V_IDLE && s_lock.st == ST_OPEN && !night)
 		s_paper = WHITE;
-	s_strip_bg = s_paper;
-	s_strip_ink = s_ink;
-	s_dim = s_paper;
 	if (view == V_WAIT || view == V_NOSEND) {
 		s_paper = BLACK;
 		s_ink = night ? amber : yellow;
 	} else if (view == V_RX) {
 		s_paper = night ? BLACK : green;
 		s_ink = night ? RGB565(0x23, 0xA8, 0x5A) : WHITE;
-		s_strip_bg = night ? RGB565(0x00, 0x3B, 0x1D) : WHITE;
-		s_strip_ink = night ? RGB565(0x6F, 0xD6, 0x9A) : green;
-		s_dim = night ? RGB565(0x17, 0x60, 0x39) : RGB565(0xB5, 0xD6, 0xC4);
 	} else if (view == V_TX) {
 		s_paper = night ? BLACK : red;
 		s_ink = night ? RGB565(0xE8, 0x32, 0x3C) : WHITE;
-		s_strip_bg = night ? RGB565(0x5A, 0x00, 0x0E) : BLACK;
-		s_strip_ink = night ? RGB565(0xFF, 0x9A, 0x9A) : WHITE;
 	}
 }
 
@@ -366,42 +344,13 @@ static void draw_idle(void)
 	}
 }
 
-/* the graph's columns that changed: n of them from x, the newest at the right */
-static void graph(int x, int n)
-{
-	for (int i = 0; i < n; i++) {
-		int h = METER_At(&s_hist, HIST - n + i);
-		if (h < 1)
-			h = 1;
-		if (h == s_col[i])
-			continue;
-		box(x + 4 * i, 125 - GRAPH_H, 3, GRAPH_H - h, s_strip_bg);
-		box(x + 4 * i, 125 - h, 3, h, s_strip_ink);
-		s_col[i] = (uint8_t)h;
-	}
-}
-
+/* receiving and sending: the whole screen changes colour, and says which */
 static void draw_rx(void)
 {
-	bool loud = RX_LEVEL_REG != 0;
-
-	if (!s_strip) {
-		s_strip = 1;
-		box(0, 89, 128, 39, s_strip_bg);
-		say("RECEIVING", 4, 93, 7, 11, 2, s_strip_ink, s_strip_bg);
-	}
-	if (s_side != 1u + (uint32_t)s_bars) {
-		s_side = 1u + (uint32_t)s_bars;
-		char t[4] = "0/5";
-		t[0] = (char)('0' + s_bars);
-		right(t, 93, 7, 11, 2, s_strip_ink, s_strip_bg);
-		for (int i = 0; i < 5; i++) {
-			int w = loud ? 7 : 22, x = loud ? 5 + 9 * i : 5 + 24 * i, h = 6 + 3 * i;
-			box(x, 125 - h, w, h, i < s_bars ? s_strip_ink : s_dim);
-		}
-	}
-	if (loud)
-		graph(61, RX_COLS);
+	if (s_strip)
+		return;
+	s_strip = 1;
+	centre("RECEIVING", 102, 9, 15, 2, s_ink, s_paper);
 }
 
 static void draw_tx(void)
@@ -410,8 +359,7 @@ static void draw_tx(void)
 
 	if (!s_strip) {
 		s_strip = 1;
-		box(0, 89, 128, 39, s_strip_bg);
-		say("SENDING", 4, 93, 7, 11, 2, s_strip_ink, s_strip_bg);
+		say("SENDING", 4, 102, 9, 15, 2, s_ink, s_paper);
 	}
 	if (s_side != 1u + s) {
 		s_side = 1u + s;
@@ -419,10 +367,9 @@ static void draw_tx(void)
 		char *o = number(t, s / 60u, 1);
 		*o++ = ':';
 		number(o, s % 60u, 2);
-		box(80, 93, 44 - wide(t, 7), 11, s_strip_bg);
-		right(t, 93, 7, 11, 2, s_strip_ink, s_strip_bg);
+		box(80, 102, 44 - wide(t, 9), 15, s_paper);
+		right(t, 102, 9, 15, 2, s_ink, s_paper);
 	}
-	graph(4, COLS);
 }
 
 /* the radio said no, or the time ran out: its own words, so nobody talks into a dead radio */
@@ -453,16 +400,12 @@ static void draw(bool full)
 	if (full || s_view < 0 || was != now) {
 		if (view == V_TX && s_view != V_TX)
 			s_tx_from = gAppsUptimeMs;
-		if (view != s_view)
-			s_hist = (Hist_t){ 0 };
 		s_view = view;
 		was = now;
 		colours(view);
 		box(0, 0, 128, 128, s_paper);
 		s_top = s_body = s_strip = 0;
 		s_side = 0xFFFFFFFFu;
-		for (int i = 0; i < COLS; i++)
-			s_col[i] = 0;
 	}
 	switch (view) {
 	case V_NEWPIN:
@@ -543,8 +486,7 @@ static void enter(void)
 		s_lock.rec.channel = (uint16_t)APP_Channel();
 	s_dirty = s_none = s_checked = s_owed = s_leaving = false;
 	s_hold_ms = 500u;                      /* at the first tick */
-	s_save_ms = s_level_ms = 0;
-	s_rssi_ms = 200u;
+	s_save_ms = 0;
 	s_view = -1;
 }
 
@@ -609,16 +551,6 @@ static AppsResult_t tick(bool full)
 			s_hold_ms = 0;
 			hold();
 		}
-	}
-	if ((s_rssi_ms += ms) >= 200u) {
-		s_rssi_ms = 0;
-		s_bars = METER_Bars(RADIO_Rssi() / 2 - 160);
-	}
-	if ((s_level_ms += ms) >= 60u) {
-		int reg = r == RADIO_TX ? TX_LEVEL_REG : r == RADIO_RX_OPEN ? RX_LEVEL_REG : 0;
-		s_level_ms = 0;
-		if (reg)
-			METER_Push(&s_hist, METER_Height(BK4819_ReadRegister(reg), LEVEL_FLOOR, LEVEL_CEIL, GRAPH_H));
 	}
 	draw(full);
 	if ((s_owed || s_leaving) && (s_wait_save += ms) >= 6000u)
