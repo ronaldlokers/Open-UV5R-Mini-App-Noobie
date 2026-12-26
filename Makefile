@@ -2,4 +2,9 @@
 app:
 	node tools/build.mjs $(APP)
 
-.PHONY: app
+# make test: the logic, on this computer
+test:
+	@mkdir -p build
+	@for t in tests/test_*.c; do cc -std=c11 -Wall -Wextra -Werror -Isrc $$t -o build/test && ./build/test || exit 1; done
+
+.PHONY: app test
