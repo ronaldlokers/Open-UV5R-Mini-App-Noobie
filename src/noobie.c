@@ -7,6 +7,7 @@
  * Based on LOCKEE from UV-5R-Mini-Apps by @michalsiman, https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps
  * It guards against fingers: EXIT held at power-on still starts the normal screen. */
 #include "app/userapp.h"
+#include "store/channels.h"
 #include "app/app.h"
 #include "app/keys.h"
 #include "app/appdata.h"
@@ -43,7 +44,7 @@
 #define BLACK    RGB565(0x00, 0x00, 0x00)
 #define WHITE    RGB565(0xFF, 0xFF, 0xFF)
 
-enum { V_NEWPIN, V_AGAIN, V_PIN, V_WAIT, V_MENU, V_IDLE, V_RX, V_TX };
+enum { V_NEWPIN, V_AGAIN, V_PIN, V_WAIT, V_MENU, V_IDLE, V_RX, V_TX, V_NOSEND };
 
 static const StorageFeature_t *s_store;
 static const InputFeature_t   *s_input;
@@ -52,9 +53,10 @@ static Lock_t   s_lock;
 static Hist_t   s_hist;
 static bool     s_dirty;                  /* to be saved */
 static bool     s_checked;                /* the channel has been tuned since opening */
-static int      s_seek, s_at, s_left;     /* stepping to a used memory: direction, where, how many left to try */
+static bool     s_owed;                   /* a wrong PIN not on disk yet: no next try until it is */
+static bool     s_leaving;                /* to the radio's menu, once everything is saved */
 static bool     s_none;                   /* every memory is empty */
-static uint32_t s_hold_ms, s_save_ms, s_level_ms, s_rssi_ms, s_tx_from;
+static uint32_t s_wait_save, s_hold_ms, s_save_ms, s_level_ms, s_rssi_ms, s_tx_from;
 static int      s_bars;
 static int      s_view = -1;              /* as drawn */
 static uint32_t s_top, s_body, s_strip, s_side;   /* what each part shows, as drawn */
@@ -151,7 +153,7 @@ static void colours(int view)
 	s_strip_bg = s_paper;
 	s_strip_ink = s_ink;
 	s_dim = s_paper;
-	if (view == V_WAIT) {
+	if (view == V_WAIT || view == V_NOSEND) {
 		s_paper = BLACK;
 		s_ink = night ? amber : yellow;
 	} else if (view == V_RX) {
@@ -177,12 +179,13 @@ static void locked_bar(void)
 
 static void draw_pin(int view)
 {
-	if (s_body != 1) {
-		s_body = 1;
+	if (s_body != 1u + s_owed) {
+		s_body = 1u + s_owed;
 		locked_bar();
 		centre(view == V_NEWPIN ? "NEW PIN" : view == V_AGAIN ? "PIN AGAIN" : "ENTER PIN", 27, 11, 17, 3, s_ink, s_paper);
 		box(0, 98, 128, 2, s_ink);
-		centre(view == V_PIN ? "EXIT: BACK" : "4 DIGITS", 108, 8, 11, 2, s_ink, s_paper);
+		box(0, 100, 128, 28, s_paper);
+		centre(s_owed ? "SAVING" : view == V_PIN ? "EXIT: BACK" : "4 DIGITS", 108, 8, 11, 2, s_ink, s_paper);
 	}
 	if (s_side == s_lock.in_n)
 		return;
@@ -422,11 +425,24 @@ static void draw_tx(void)
 	graph(4, COLS);
 }
 
+/* the radio said no, or the time ran out: its own words, so nobody talks into a dead radio */
+static void draw_nosend(const char *why)
+{
+	if (s_body)
+		return;
+	s_body = 1;
+	centre("NOT SENDING", 40, 10, 20, 3, s_ink, s_paper);
+	centre(why, 72, 5, 9, 1, s_ink, s_paper);
+	centre("LET GO OF PTT", 107, 8, 11, 2, s_ink, s_paper);
+}
+
 static void draw(bool full)
 {
 	RadioState_t r = RADIO_State();
 	bool home = s_lock.st == ST_LOCKED || s_lock.st == ST_OPEN;
+	const char *why = APP_TxRefused();
 	int view = r == RADIO_TX ? V_TX
+	         : why ? V_NOSEND
 	         : home ? (r == RADIO_RX_OPEN ? V_RX : V_IDLE)
 	         : s_lock.st == ST_MENU ? V_MENU
 	         : s_lock.st == ST_PIN ? (s_lock.wait_ms ? V_WAIT : V_PIN)
@@ -453,6 +469,7 @@ static void draw(bool full)
 	case V_AGAIN:
 	case V_PIN:  draw_pin(view); return;
 	case V_WAIT: draw_wait(); return;
+	case V_NOSEND: draw_nosend(why); return;
 	case V_MENU: draw_menu(); return;
 	}
 	draw_top(view);
@@ -469,32 +486,27 @@ static void draw(bool full)
 static void save(void)
 {
 	s_dirty = s_lock.have && s_store && s_store->save(KEY_REC, &s_lock.rec, sizeof s_lock.rec) != sizeof s_lock.rec;
+	if (!s_dirty)
+		s_owed = false;
+	s_save_ms = 0;
+}
+
+/* not at once: stepping through channels is one write, not one a step (the firmware takes one in 5 s) */
+static void keep(void)
+{
+	s_dirty = s_lock.have;
 	s_save_ms = 0;
 }
 
 /* ---- the channel: always a memory with something in it */
-static void seek(int dir)
+/* to the next used memory from n (n itself not counted). The firmware's search reads each empty slot once. */
+static void step(int n, int dir)
 {
-	s_seek = dir;
-	s_at = s_lock.rec.channel;
-	s_left = CHANNELS;
-}
-
-static void seek_step(void)
-{
-	for (int i = 0; i < 16 && s_seek; i++) {
-		s_at = (s_at + s_seek + CHANNELS) % CHANNELS;
-		if (APP_TuneChannel(s_at)) {
-			s_seek = 0;
-			s_none = false;
-			if (s_lock.rec.channel != s_at) {
-				s_lock.rec.channel = (uint16_t)s_at;
-				save();
-			}
-		} else if (!--s_left) {
-			s_seek = 0;
-			s_none = true;
-		}
+	n = CHANNEL_Next(n, dir);
+	s_none = n < 0 || !APP_TuneChannel(n);
+	if (!s_none && s_lock.rec.channel != n) {
+		s_lock.rec.channel = (uint16_t)n;
+		keep();
 	}
 }
 
@@ -507,10 +519,7 @@ static void hold(void)
 	if (s_checked && !s_none && APP_ChannelMode() && APP_Channel() == (int)s_lock.rec.channel)
 		return;
 	s_checked = true;
-	if (APP_TuneChannel(s_lock.rec.channel))
-		s_none = false;
-	else
-		seek(1);
+	step((int)s_lock.rec.channel - 1, 1);      /* the stored one if it is used, else the next */
 }
 
 /* ---- the app */
@@ -532,8 +541,7 @@ static void enter(void)
 	LOCK_Init(&s_lock, found ? &rec : 0);
 	if (!s_lock.have && APP_Channel() >= 0)
 		s_lock.rec.channel = (uint16_t)APP_Channel();
-	s_dirty = s_none = s_checked = false;
-	s_seek = 0;
+	s_dirty = s_none = s_checked = s_owed = s_leaving = false;
 	s_hold_ms = 500u;                      /* at the first tick */
 	s_save_ms = s_level_ms = 0;
 	s_rssi_ms = 200u;
@@ -553,6 +561,8 @@ static AppsResult_t key(KEY_Code_t k)
 	int d = KEY_Digit(k);
 	LKey_t l;
 
+	if (s_leaving || (s_owed && d >= 0))
+		return APPS_STAY;
 	if (d >= 0)
 		l = LK_DIGIT;
 	else if (k == KEY_ACT_MENU)
@@ -567,10 +577,17 @@ static AppsResult_t key(KEY_Code_t k)
 		return APPS_STAY;
 	switch (LOCK_Key(&s_lock, l, d)) {
 	case ACT_SAVE:       save(); break;
-	case ACT_UP:         seek(1); break;
-	case ACT_DOWN:       seek(-1); break;
-	case ACT_WRONG:      RADIO_Beep(400, 200); save(); break;
-	case ACT_RADIO_MENU: return APPS_EXIT;   /* the radio's menu; coming back starts the app again, locked */
+	case ACT_UP:         if (RADIO_State() != RADIO_TX) step(s_lock.rec.channel, 1); break;
+	case ACT_DOWN:       if (RADIO_State() != RADIO_TX) step(s_lock.rec.channel, -1); break;
+	case ACT_WRONG:      RADIO_Beep(400, 200); s_owed = true; s_wait_save = 0; save(); break;
+	case ACT_RADIO_MENU:                     /* coming back starts the app again, locked, from what is saved */
+		if (s_dirty)
+			save();
+		if (!s_dirty)
+			return APPS_EXIT;
+		s_leaving = true;
+		s_wait_save = 0;
+		break;
 	default:             break;
 	}
 	return APPS_STAY;                        /* never EXIT: nothing else leaves this screen */
@@ -585,14 +602,13 @@ static AppsResult_t tick(bool full)
 		s_menu->keylock(0);                  /* * held would otherwise shut out MENU too */
 	if (LOCK_Tick(&s_lock, ms) == ACT_SAVE)
 		save();
-	if (s_dirty && (s_save_ms += ms) >= 5000u)
-		save();                              /* a save refused: again */
+	if (s_dirty && (s_save_ms += ms) >= 1000u)
+		save();                              /* quiet for a second, or refused: again */
 	if (r != RADIO_TX) {
-		if ((s_hold_ms += ms) >= 500u && !s_seek) {
+		if ((s_hold_ms += ms) >= 500u) {
 			s_hold_ms = 0;
 			hold();
 		}
-		seek_step();
 	}
 	if ((s_rssi_ms += ms) >= 200u) {
 		s_rssi_ms = 0;
@@ -605,7 +621,9 @@ static AppsResult_t tick(bool full)
 			METER_Push(&s_hist, METER_Height(BK4819_ReadRegister(reg), LEVEL_FLOOR, LEVEL_CEIL, GRAPH_H));
 	}
 	draw(full);
-	return APPS_STAY;
+	if ((s_owed || s_leaving) && (s_wait_save += ms) >= 6000u)
+		s_dirty = s_owed = false;            /* the flash will not take it: never stuck on that */
+	return s_leaving && !s_dirty ? APPS_EXIT : APPS_STAY;
 }
 
 static bool own_rx(void) { return true; }    /* dual watch waits, and a call does not cover it */

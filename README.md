@@ -20,7 +20,7 @@ The first start asks for a 4-digit PIN, typed twice.
 | Unlocked | UP / DOWN change channel (empty memories are skipped). MENU opens the settings. PTT sends. |
 | Settings | UP / DOWN choose, MENU changes, EXIT goes back. Channel, night mode, change PIN, the radio's own menu, lock. |
 
-The volume knob and power always work. After one minute without a key the radio locks itself. Three wrong PINs mean a one minute wait, also after power off and on. Coming back from the radio's menu it is locked. Channel, PIN and night mode survive power off.
+The volume knob and power always work. After one minute without a key the radio locks itself. Three wrong PINs mean a one minute wait, also after power off and on. Coming back from the radio's menu it is locked. Channel, PIN and night mode survive power off; a change is stored within a few seconds. After a wrong PIN the next try can take up to 5 seconds ("SAVING"). If the radio refuses to send (busy channel, flat battery, time-out), the screen says NOT SENDING.
 
 ## Limits
 
@@ -28,7 +28,7 @@ The volume knob and power always work. After one minute without a key the radio 
 - While PTT is held, the firmware still sends keypad tones (digits, `*`, `#`) and 1750 Hz; an app cannot stop that.
 - One channel: both PTT buttons use it.
 - No loudness graph while receiving until `RX_LEVEL_REG` in `src/noobie.c` is set; see below.
-- Forgot the PIN: hold EXIT at power-on, set the home app back to normal, delete `NOOBIE` (the radio deletes its data with it) and install it again.
+- Forgot the PIN: hold EXIT while switching on. The radio starts in safe mode, which neither sends nor receives. Set the home app back to normal, delete `NOOBIE` (the radio deletes its data with it), switch off and on, and install it again.
 
 ## Tuning the loudness graph
 
