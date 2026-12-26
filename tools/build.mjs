@@ -24,15 +24,18 @@ for (const n of ['llvm.wasm.gz', 'clang-include.json', 'libclang_rt.builtins.a']
   renameSync(`${to}.part`, to);
 }
 
-const names = readdirSync(app).filter(n => /\.(c|cpp|h|hpp)$/.test(n)).sort();
-const text = names.map(name => ({ name, text: readFileSync(`${app}/${name}`, 'utf8').replace(/\r/g, '') }));
 const from = p => import(pathToFileURL(`${fw}/${p}`).href);
+const { joinFiles } = await from('web/lib/appfiles.js');
+const { applyManifest, sourceList } = await from('web/lib/repos.js');
+// with a manifest.json: exactly what the web app's Sources page builds, so a file missing from its list fails here too
+const man = existsSync(`${app}/manifest.json`) ? readFileSync(`${app}/manifest.json`, 'utf8') : null;
+const names = (man && sourceList(man)) || readdirSync(app).filter(n => /\.(c|cpp|h|hpp)$/.test(n)).sort();
+const text = names.map(name => ({ name, text: readFileSync(`${app}/${name}`, 'utf8').replace(/\r/g, '') }));
 process.chdir(fw); // checkout() reads the firmware's sources from the current folder
 const { checkout } = await from('tests/userbuild.mjs');
 const { buildApp } = await from('web/tools/nodebuild.mjs');
-const { joinFiles } = await from('web/lib/appfiles.js');
 try {
-  const m = await buildApp(site, checkout(), joinFiles(text));
+  const m = await buildApp(site, checkout(), man ? applyManifest(joinFiles(text), man) : joinFiles(text));
   if (!m) throw new Error('it needs something this system has not');
   console.log(`${m.name}: ${m.data.length} bytes`);
 } catch (e) {

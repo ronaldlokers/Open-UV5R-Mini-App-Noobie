@@ -6,8 +6,8 @@ Needs system 1.0.26 or newer. The design and mockups are in [`design/`](design/)
 
 ## Install
 
-1. On the [web page](https://megathelegend.github.io/Open-UV5R-Mini/), make a new app and add **all files of `src/`**.
-2. Install it on the radio over the programming cable.
+1. Connect the radio with the programming cable and open [Sources](https://megathelegend.github.io/Open-UV5R-Mini/remote.html#radio/sources) on the web page.
+2. Paste `https://github.com/ronaldlokers/Open-UV5R-Mini-App-Noobie`, add it, and install `NOOBIE`. `PROBE` in the same list is the level test below.
 3. On the radio, set `NOOBIE` as the home app.
 
 The first start asks for a 4-digit PIN, typed twice.
