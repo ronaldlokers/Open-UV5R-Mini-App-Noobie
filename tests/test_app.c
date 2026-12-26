@@ -4,7 +4,6 @@
 #include <string.h>
 #include "lock.c"
 #include "text.c"
-#include "meter.c"
 #include "font.c"
 #include "noobie.c"
 
@@ -52,9 +51,7 @@ const void *SYS_Feature(uint16_t id, uint16_t rev)
 }
 
 RadioState_t RADIO_State(void) { return (RadioState_t)radio; }
-uint16_t     RADIO_Rssi(void) { return 2 * (160 - 80); }
 void         RADIO_Beep(uint16_t hz, uint16_t ms) { (void)hz; (void)ms; }
-uint16_t     BK4819_ReadRegister(uint8_t reg) { (void)reg; return (uint16_t)(gAppsUptimeMs * 37u % 4200u); }
 uint8_t      BATTERY_Percent(void) { return 80; }
 bool         APP_ChannelMode(void) { return true; }
 void         APP_SetChannelMode(bool on) { (void)on; }
