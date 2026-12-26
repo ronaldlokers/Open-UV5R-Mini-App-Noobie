@@ -95,6 +95,9 @@ int main(void)
 
 	draw('A', 0, 0, 20, 30, 4);  assert(calls <= 200);
 
+	draw('-', 0, 0, 20, 30, 4);  memcpy(first, px, sizeof(first));
+	draw('%', 0, 0, 20, 30, 4);  assert(memcmp(first, px, sizeof(first)));   /* low battery shows one */
+
 	sheet("build/font.ppm");
 	puts("font ok");
 	return 0;

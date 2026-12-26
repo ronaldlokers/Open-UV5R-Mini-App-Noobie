@@ -5,7 +5,7 @@
 // Each point is one byte, x (0..8) in the high half and y (0..C) in the low. UP lifts the pen, END closes a glyph.
 #define UP  0xFF
 #define END 0xFE
-static const char ORDER[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-./: ";
+static const char ORDER[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-./:% ";
 static const uint8_t GLYPHS[] = {
 	0x0C,0x02,0x20,0x60,0x82,0x8C,UP,0x07,0x87,END,                              /* A */
 	0x00,0x60,0x82,0x84,0x66,0x06,UP,0x66,0x88,0x8A,0x6C,0x0C,0x00,END,          /* B */
@@ -47,6 +47,7 @@ static const uint8_t GLYPHS[] = {
 	0x4C,0x4C,END,                                                               /* . */
 	0x0C,0x80,END,                                                               /* / */
 	0x43,0x43,UP,0x49,0x49,END,                                                  /* : */
+	0x0C,0x80,UP,0x11,0x12,UP,0x7A,0x7B,END,                                    /* % */
 	END,                                                                         /* space */
 };
 
